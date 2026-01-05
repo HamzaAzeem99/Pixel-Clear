@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pixel Clear</title>
+    <link rel="shortcut icon" href="logo.png" type="image/x-icon">
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card: #1e293b;
+            --text: #f8fafc;
+            --accent: #3b82f6;
+            --border: #334155;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', system-ui, sans-serif; }
+
+        body {
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        header { text-align: center; margin-bottom: 2rem; }
+        header h1 { font-size: 1.8rem; letter-spacing: -0.025em; }
+        header p { color: #94a3b8; font-size: 0.9rem; margin-top: 0.5rem; }
+
+        main {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 1fr 320px;
+            gap: 2rem;
+            width: 100%;
+        }
+
+        /* Responsive stack for mobile */
+        @media (max-width: 900px) {
+            main { grid-template-columns: 1fr; }
+            .controls-panel { order: 2; }
+            .preview-area { order: 1; }
+        }
+
+        /* Preview Area */
+        .preview-area {
+            background: var(--card);
+            border: 2px dashed var(--border);
+            border-radius: 12px;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            min-height: 400px;
+        }
+
+        .canvas-container {
+            position: relative;
+            max-width: 100%;
+            display: none;
+        }
+
+        canvas {
+            max-width: 100%;
+            height: auto;
+            display: block;
+            border-radius: 4px;
+        }
+
+        /* Upload Placeholder */
+        #upload-label {
+            cursor: pointer;
+            text-align: center;
+            padding: 40px;
+        }
+
+        #upload-label svg { width: 48px; height: 48px; color: var(--accent); margin-bottom: 1rem; }
+
+        /* Controls Panel */
+        .controls-panel {
+            background: var(--card);
+            padding: 1.5rem;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            height: fit-content;
+        }
+
+        .control-group { margin-bottom: 1.5rem; }
+        label { display: block; font-size: 0.85rem; margin-bottom: 0.5rem; color: #cbd5e1; }
+        
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--accent);
+            cursor: pointer;
+        }
+
+        .btn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 1rem; }
+
+        button {
+            padding: 0.75rem;
+            border: none;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        .btn-primary { background: var(--accent); color: white; }
+        .btn-secondary { background: var(--border); color: white; }
+        button:hover { opacity: 0.9; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* Compare Slider (Simple Toggle for Performance) */
+        .compare-hint {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.5);
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.7rem;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Pixel Clear</h1>
+        
+    </header>
+
+    <main>
+        <section class="preview-area" id="drop-zone">
+            <input type="file" id="file-input" hidden accept="image/png, image/jpeg, image/webp">
+            
+            <label id="upload-label" for="file-input">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                <p>Click to upload or drag & drop</p>
+                <small>JPG, PNG, WEBP supported</small>
+            </label>
+
+            <div class="canvas-container" id="canvas-wrapper">
+                <canvas id="main-canvas"></canvas>
+                <div class="compare-hint">Hold mouse down to see original</div>
+            </div>
+        </section>
+
+        <aside class="controls-panel">
+            <div class="control-group">
+                <label>Sharpness (Edge Refinement)</label>
+                <input type="range" id="sharpness" min="0" max="100" value="0">
+            </div>
+
+            <div class="control-group">
+                <label>Clarity (Local Contrast)</label>
+                <input type="range" id="clarity" min="0" max="100" value="0">
+            </div>
+
+            <div class="control-group">
+                <label>Denoise (Pixel Smoothing)</label>
+                <input type="range" id="denoise" min="0" max="100" value="0">
+            </div>
+
+            <div class="btn-group">
+                <button class="btn-secondary" id="reset-btn">Reset</button>
+                <button class="btn-primary" id="download-btn">Download</button>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        const fileInput = document.getElementById('file-input');
+        const canvas = document.getElementById('main-canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const wrapper = document.getElementById('canvas-wrapper');
+        const uploadLabel = document.getElementById('upload-label');
+        
+        let originalImage = null;
+        let processedData = null;
+
+        // --- Image Loading ---
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    originalImage = img;
+                    initCanvas();
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        function initCanvas() {
+            canvas.width = originalImage.width;
+            canvas.height = originalImage.height;
+            ctx.drawImage(originalImage, 0, 0);
+            
+            uploadLabel.style.display = 'none';
+            wrapper.style.display = 'block';
+            resetControls();
+        }
+
+        // --- Processing Logic ---
+        const controls = ['sharpness', 'clarity', 'denoise'];
+        controls.forEach(id => {
+            document.getElementById(id).addEventListener('input', applyFilters);
+        });
+
+        function applyFilters() {
+            if (!originalImage) return;
+
+            // Start with fresh copy of original
+            ctx.drawImage(originalImage, 0, 0);
+            let imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            
+            const sharpness = parseFloat(document.getElementById('sharpness').value) / 100;
+            const clarity = parseFloat(document.getElementById('clarity').value) / 100;
+            const denoise = parseFloat(document.getElementById('denoise').value) / 100;
+
+            // 1. Denoise (Box Blur approximation for speed)
+            if (denoise > 0) {
+                imageData = applyDenoise(imageData, denoise);
+            }
+
+            // 2. Clarity (Contrast Normalization)
+            if (clarity > 0) {
+                imageData = applyClarity(imageData, clarity);
+            }
+
+            // 3. Sharpness (Convolution Kernel)
+            if (sharpness > 0) {
+                imageData = applySharpen(imageData, sharpness);
+            }
+
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        // --- Kernel-based Sharpening ---
+        function applySharpen(data, weight) {
+            const w = data.width, h = data.height;
+            const input = data.data;
+            const output = new Uint8ClampedArray(input.length);
+            
+            // Simple 3x3 Sharpen Kernel
+            // [ 0, -1,  0]
+            // [-1,  5, -1]
+            // [ 0, -1,  0]
+            for (let y = 1; y < h - 1; y++) {
+                for (let x = 1; x < w - 1; x++) {
+                    for (let c = 0; c < 3; c++) {
+                        const i = (y * w + x) * 4 + c;
+                        const val = 5 * input[i] 
+                                  - input[((y-1) * w + x) * 4 + c] 
+                                  - input[((y+1) * w + x) * 4 + c]
+                                  - input[(y * w + (x-1)) * 4 + c]
+                                  - input[(y * w + (x+1)) * 4 + c];
+                        
+                        // Blend original with sharpened based on slider
+                        output[i] = input[i] * (1 - weight) + val * weight;
+                    }
+                    output[(y * w + x) * 4 + 3] = 255; // Alpha
+                }
+            }
+            return new ImageData(output, w, h);
+        }
+
+        // --- Local Contrast (Clarity) ---
+        function applyClarity(data, amount) {
+            const d = data.data;
+            const factor = (259 * (amount * 50 + 255)) / (255 * (259 - (amount * 50)));
+            for (let i = 0; i < d.length; i += 4) {
+                d[i] = factor * (d[i] - 128) + 128;
+                d[i+1] = factor * (d[i+1] - 128) + 128;
+                d[i+2] = factor * (d[i+2] - 128) + 128;
+            }
+            return data;
+        }
+
+        // --- Simple Denoise (Median approximation) ---
+        function applyDenoise(data, amount) {
+            // High-performance denoise usually requires WebGL shaders. 
+            // For Vanilla JS, we use a light pixel-averaging pass.
+            const d = data.data;
+            const threshold = amount * 20;
+            for (let i = 0; i < d.length; i += 4) {
+                if (Math.abs(d[i] - d[i+4]) < threshold) {
+                    d[i] = (d[i] + d[i+4]) / 2;
+                }
+            }
+            return data;
+        }
+
+        // --- Comparison Feature ---
+        wrapper.addEventListener('mousedown', () => {
+            if (originalImage) ctx.drawImage(originalImage, 0, 0);
+        });
+        wrapper.addEventListener('mouseup', applyFilters);
+        wrapper.addEventListener('touchstart', () => { if (originalImage) ctx.drawImage(originalImage, 0, 0); });
+        wrapper.addEventListener('touchend', applyFilters);
+
+        // --- Utility Functions ---
+        function resetControls() {
+            controls.forEach(id => document.getElementById(id).value = 0);
+            if (originalImage) ctx.drawImage(originalImage, 0, 0);
+        }
+
+        document.getElementById('reset-btn').addEventListener('click', resetControls);
+
+        document.getElementById('download-btn').addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = 'enhanced-image.png';
+            link.href = canvas.toDataURL('image/png', 1.0);
+            link.click();
+        });
+
+        // Drag & Drop
+        const dropZone = document.getElementById('drop-zone');
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--accent)'; });
+        dropZone.addEventListener('dragleave', () => { dropZone.style.borderColor = 'var(--border)'; });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            fileInput.files = e.dataTransfer.files;
+            fileInput.dispatchEvent(new Event('change'));
+        });
+    </script>
+</body>
+</html>
